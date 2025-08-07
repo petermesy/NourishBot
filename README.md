@@ -52,8 +52,5 @@ NourishBot is an AI-powered nutrition assistant that helps users analyze food im
 - Replace the dummy logic in `tools.py` with real model/API calls for production use.
 - Extend agents and tools for more advanced workflows.
 
-## License
-MIT
-
 ---
 **NourishBot** – Your AI-powered nutrition companion!
