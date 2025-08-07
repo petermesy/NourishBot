@@ -1,61 +1,64 @@
-import google.generativeai as genai
-from dotenv import load_dotenv
-import os
+import requests
+from PIL import Image
+import io
 import base64
 
-load_dotenv()
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-print(list(genai.list_models()))
+OLLAMA_URL = "http://localhost:11434/api/generate"
+MODEL = "llava:7b"
+
+def image_to_base64(image_path_or_bytes):
+    if isinstance(image_path_or_bytes, str):
+        with open(image_path_or_bytes, "rb") as f:
+            img_bytes = f.read()
+    else:
+        img_bytes = image_path_or_bytes
+    return base64.b64encode(img_bytes).decode("utf-8")
+
 class VisionTool:
     def run(self, image):
-        import io
-        import os
-
-        # If image is a file path (str), read as bytes
-        if isinstance(image, str) and os.path.exists(image):
-            with open(image, "rb") as img_file:
-                image_bytes = img_file.read()
-        # If image is bytes (from Gradio), use directly
+        # image: file path, bytes, or numpy array
+        if hasattr(image, 'read'):
+            img_bytes = image.read()
         elif isinstance(image, bytes):
-            image_bytes = image
-        # If image is a numpy array (from Gradio), convert to bytes
+            img_bytes = image
+        elif isinstance(image, str):
+            with open(image, "rb") as f:
+                img_bytes = f.read()
         else:
-            try:
-                from PIL import Image
-                import numpy as np
-                if isinstance(image, np.ndarray):
-                    img = Image.fromarray(image)
-                    buf = io.BytesIO()
-                    img.save(buf, format="JPEG")
-                    image_bytes = buf.getvalue()
-                else:
-                    raise ValueError("Unsupported image type")
-            except Exception as e:
-                raise ValueError(f"Unsupported image input: {e}")
-
-        # Gemini expects a dict with mime_type and base64-encoded data
-        image_dict = {
-            "mime_type": "image/jpeg",
-            "data": base64.b64encode(image_bytes).decode("utf-8")
+            # likely numpy array from gradio
+            img = Image.fromarray(image)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG")
+            img_bytes = buf.getvalue()
+        img_b64 = image_to_base64(img_bytes)
+        prompt = "List the foods you see in this image, separated by commas. Be detailed."
+        data = {
+            "model": MODEL,
+            "prompt": prompt,
+            "images": [img_b64],
+            "stream": False
         }
+        response = requests.post(OLLAMA_URL, json=data)
+        return response.json().get("response", "No response")
 
-        model = genai.GenerativeModel('gemini-1.5-pro')
-        response = model.generate_content([
-            "List the foods you see in this image, separated by commas. Be detailed.",
-            image_dict
-        ])
-        return response.text
 class NutritionTool:
     def run(self, ingredients):
-        # You can use Gemini for this too, or hardcode for now
         prompt = f"Give a nutritional breakdown for: {', '.join(ingredients)}"
-        model = genai.GenerativeModel('gemini-pro')
-        response = model.generate_content(prompt)
-        return response.text
+        data = {
+            "model": MODEL,
+            "prompt": prompt,
+            "stream": False
+        }
+        response = requests.post(OLLAMA_URL, json=data)
+        return response.json().get("response", "No response")
 
 class RecipeTool:
     def run(self, ingredients, diet_pref):
         prompt = f"Suggest a {diet_pref} recipe using: {', '.join(ingredients)}"
-        model = genai.GenerativeModel('gemini-pro')
-        response = model.generate_content(prompt)
-        return response.text
+        data = {
+            "model": MODEL,
+            "prompt": prompt,
+            "stream": False
+        }
+        response = requests.post(OLLAMA_URL, json=data)
+        return response.json().get("response", "No response")
