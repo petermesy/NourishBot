@@ -1,3 +1,4 @@
+
 import requests
 from PIL import Image
 import io
@@ -14,8 +15,30 @@ def image_to_base64(image_path_or_bytes):
         img_bytes = image_path_or_bytes
     return base64.b64encode(img_bytes).decode("utf-8")
 
-class VisionTool:
-    def run(self, image):
+# --- Agent, Task, Crew abstractions ---
+class Task:
+    def __init__(self, name, data=None):
+        self.name = name
+        self.data = data
+        self.result = None
+
+class Agent:
+    def __init__(self, name):
+        self.name = name
+        self.next_agent = None
+
+    def set_next(self, agent):
+        self.next_agent = agent
+
+    def handle(self, task):
+        raise NotImplementedError
+
+class VisionAgent(Agent):
+    def __init__(self):
+        super().__init__("VisionAgent")
+
+    def handle(self, task):
+        image = task.data
         # image: file path, bytes, or numpy array
         if hasattr(image, 'read'):
             img_bytes = image.read()
@@ -25,7 +48,6 @@ class VisionTool:
             with open(image, "rb") as f:
                 img_bytes = f.read()
         else:
-            # likely numpy array from gradio
             img = Image.fromarray(image)
             buf = io.BytesIO()
             img.save(buf, format="JPEG")
@@ -39,10 +61,19 @@ class VisionTool:
             "stream": False
         }
         response = requests.post(OLLAMA_URL, json=data)
-        return response.json().get("response", "No response")
+        ingredients = response.json().get("response", "No response")
+        task.result = ingredients
+        if self.next_agent:
+            task.data = [i.strip() for i in ingredients.split(",") if i.strip()]
+            return self.next_agent.handle(task)
+        return ingredients
 
-class NutritionTool:
-    def run(self, ingredients):
+class NutritionAgent(Agent):
+    def __init__(self):
+        super().__init__("NutritionAgent")
+
+    def handle(self, task):
+        ingredients = task.data
         prompt = f"Give a nutritional breakdown for: {', '.join(ingredients)}"
         data = {
             "model": MODEL,
@@ -50,10 +81,21 @@ class NutritionTool:
             "stream": False
         }
         response = requests.post(OLLAMA_URL, json=data)
-        return response.json().get("response", "No response")
+        nutrition = response.json().get("response", "No response")
+        task.result = nutrition
+        if self.next_agent:
+            task.data = nutrition
+            return self.next_agent.handle(task)
+        return nutrition
 
-class RecipeTool:
-    def run(self, ingredients, diet_pref):
+class RecipeAgent(Agent):
+    def __init__(self, diet_pref=None):
+        super().__init__("RecipeAgent")
+        self.diet_pref = diet_pref
+
+    def handle(self, task):
+        ingredients = task.data[0] if isinstance(task.data, tuple) else task.data
+        diet_pref = task.data[1] if isinstance(task.data, tuple) else self.diet_pref
         prompt = f"Suggest a {diet_pref} recipe using: {', '.join(ingredients)}"
         data = {
             "model": MODEL,
@@ -61,4 +103,37 @@ class RecipeTool:
             "stream": False
         }
         response = requests.post(OLLAMA_URL, json=data)
-        return response.json().get("response", "No response")
+        recipe = response.json().get("response", "No response")
+        task.result = recipe
+        return recipe
+
+class Crew:
+    def __init__(self, agents):
+        self.agents = agents
+        # Chain agents
+        for i in range(len(agents) - 1):
+            agents[i].set_next(agents[i+1])
+
+    def run(self, task):
+        if self.agents:
+            return self.agents[0].handle(task)
+        return None
+
+# --- For backward compatibility with app.py ---
+class VisionTool:
+    def run(self, image):
+        agent = VisionAgent()
+        task = Task("vision", data=image)
+        return agent.handle(task)
+
+class NutritionTool:
+    def run(self, ingredients):
+        agent = NutritionAgent()
+        task = Task("nutrition", data=ingredients)
+        return agent.handle(task)
+
+class RecipeTool:
+    def run(self, ingredients, diet_pref):
+        agent = RecipeAgent(diet_pref)
+        task = Task("recipe", data=ingredients)
+        return agent.handle(task)
